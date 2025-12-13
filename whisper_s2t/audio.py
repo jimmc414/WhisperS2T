@@ -24,15 +24,32 @@ with tempfile.TemporaryDirectory() as tmpdir:
     except:
         raise RuntimeError(f"Seems 'ffmpeg' is not installed. Please install ffmpeg before using this package!\nCheck: {ffmpeg_install_link}")
 
-    ret_code = os.system(f'ffmpeg -hide_banner -loglevel panic -i "{silent_file}" -threads 1 -acodec pcm_s16le -ac 1 -af aresample=resampler={RESAMPLING_ENGINE} -ar 1600 "{tmpdir}/tmp.wav" -y')
+    # Check soxr support safely
+    res = subprocess.run([
+        'ffmpeg', '-hide_banner', '-loglevel', 'panic',
+        '-i', silent_file,
+        '-threads', '1',
+        '-acodec', 'pcm_s16le', '-ac', '1',
+        '-af', f'aresample=resampler={RESAMPLING_ENGINE}',
+        '-ar', '1600',
+        f'{tmpdir}/tmp.wav', '-y'
+    ], check=False)
 
-    if ret_code != 0:
+    if res.returncode != 0:
         print(f"'ffmpeg' failed with soxr resampler, trying 'swr' resampler.")
         RESAMPLING_ENGINE = 'swr'
 
-        ret_code = os.system(f'ffmpeg -hide_banner -loglevel panic -i "{silent_file}" -threads 1 -acodec pcm_s16le -ac 1 -af aresample=resampler={RESAMPLING_ENGINE} -ar 1600 "{tmpdir}/tmp.wav" -y')
+        res = subprocess.run([
+            'ffmpeg', '-hide_banner', '-loglevel', 'panic',
+            '-i', silent_file,
+            '-threads', '1',
+            '-acodec', 'pcm_s16le', '-ac', '1',
+            '-af', f'aresample=resampler={RESAMPLING_ENGINE}',
+            '-ar', '1600',
+            f'{tmpdir}/tmp.wav', '-y'
+        ], check=False)
 
-        if ret_code != 0:
+        if res.returncode != 0:
             raise RuntimeError(f"Seems 'ffmpeg' is not installed properly. Please uninstall and install it again.\nCheck: {ffmpeg_install_link}")
         else:
             print(f"Using 'swr' resampler. This may degrade performance.")
@@ -50,8 +67,22 @@ def load_audio(input_file, sr=16000, return_duration=False):
     except:
         with tempfile.TemporaryDirectory() as tmpdir:
             wav_file = f"{tmpdir}/tmp.wav"
-            ret_code = os.system(f'ffmpeg -hide_banner -loglevel panic -i "{input_file}" -threads 1 -acodec pcm_s16le -ac 1 -af aresample=resampler={RESAMPLING_ENGINE} -ar {sr} "{wav_file}" -y')
-            if ret_code != 0: raise RuntimeError("ffmpeg failed to resample the input audio file, make sure ffmpeg is compiled properly!")
+
+            # Using subprocess.run with a list of arguments prevents shell injection
+            cmd = [
+                'ffmpeg', '-hide_banner', '-loglevel', 'panic',
+                '-i', input_file,
+                '-threads', '1',
+                '-acodec', 'pcm_s16le', '-ac', '1',
+                '-af', f'aresample=resampler={RESAMPLING_ENGINE}',
+                '-ar', str(sr),
+                wav_file, '-y'
+            ]
+
+            res = subprocess.run(cmd, check=False)
+
+            if res.returncode != 0:
+                raise RuntimeError("ffmpeg failed to resample the input audio file, make sure ffmpeg is compiled properly!")
         
             with wave.open(wav_file, 'rb') as wf:
                 frames = wf.getnframes()

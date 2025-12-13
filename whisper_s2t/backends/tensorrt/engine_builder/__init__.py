@@ -1,6 +1,9 @@
 import json
 import hashlib
 import os
+import shutil
+import subprocess
+import sys
 from pynvml import *
 
 from rich.console import Console
@@ -96,7 +99,8 @@ def build_trt_engine(model_name='large-v2', args=None, force=False, log_level='e
     if force:
         console.print(f"'force' flag is 'True'. Removing previous build.")
         with RunningStatus("Cleaning", console=console):
-            os.system(f"rm -rf '{args.output_dir}'")
+            if os.path.exists(args.output_dir):
+                shutil.rmtree(args.output_dir)
         
     if not os.path.exists(args.output_dir):
         os.makedirs(args.output_dir)
@@ -117,16 +121,24 @@ def build_trt_engine(model_name='large-v2', args=None, force=False, log_level='e
                 
         if _failed_export:
             console.print(f"Export directory exists but seems like a failed export, regenerating the engine files.")
-            os.system(f"rm -rf '{args.output_dir}'")
+            shutil.rmtree(args.output_dir)
             os.makedirs(args.output_dir)
         else:
             return args.output_dir
     
-    os.system(f"cp '{tokenizer_path}' '{args.output_dir}/tokenizer.json'")
+    shutil.copy(tokenizer_path, f'{args.output_dir}/tokenizer.json')
     save_trt_build_configs(args)
 
     with RunningStatus("Exporting Model To TensorRT Engine (3-6 mins)", console=console):
-        out_logs = os.popen(f"python3 -m whisper_s2t.backends.tensorrt.engine_builder.builder --output_dir='{args.output_dir}' --log_level='{log_level}'").read().split("\n")
+        cmd = [
+            sys.executable, "-m", "whisper_s2t.backends.tensorrt.engine_builder.builder",
+            f"--output_dir={args.output_dir}",
+            f"--log_level={log_level}"
+        ]
+
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        out_logs = result.stdout.split("\n")
+
         print_flag = False
         for line in out_logs:
             if print_flag:
@@ -134,5 +146,9 @@ def build_trt_engine(model_name='large-v2', args=None, force=False, log_level='e
             elif 'TRTBuilderConfig' in line:
                 print_flag = True
                 console.print("[TRTBuilderConfig]:")
+
+        if result.stderr:
+            console.print("Stderr output:")
+            console.print(result.stderr)
 
     return args.output_dir
